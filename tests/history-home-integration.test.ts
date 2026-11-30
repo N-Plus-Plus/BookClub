@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { harness, movies, catalog, flush, navigate, button, click } from './helpers/app-integration';
+import { harness, movies, catalog, flush, navigate, button, click, input } from './helpers/app-integration';
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,63 @@ describe('History cycle archive',() => {
   const select = async (index: number,value: string) => {
     await act(async () => { const element = harness.container.querySelectorAll('select')[index]; element.value = value; element.dispatchEvent(new Event('change',{bubbles:true})); });
   };
+  const titleSearch = () => harness.container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const searchTitle = async (title: string) => { await act(async()=>titleSearch().focus()); await input(titleSearch(),title); };
+  const cycleIds = () => [...harness.container.querySelectorAll('section[id^="cycle-"]')].map(section=>section.id);
+  it('matches a case-insensitive title substring and preserves film positions, repeated appearances and event context',async()=>{
+    const data=archive();
+    const match={...movies[1],title:'The Lantern Room',au_classification:'MA15+',director:'A Director'};
+    const [older,recent,unmatched]=data.sessions;
+    data.sessions=[older,{...recent,movies:[movies[0],match,match]},unmatched,{...older,id:'later-match',cycle_id:'cycle-9',movies:[match]},{...older,id:'ungrouped',cycle_id:null,movies:[match]}];
+    await mountHistory(data);
+    await searchTitle('AnTeRn');
+    expect(cycleIds()).toEqual(['cycle-cycle-11','cycle-cycle-9']);
+    const results=harness.container.querySelectorAll('.history-event');
+    expect(results).toHaveLength(3);
+    expect([...results[0].querySelectorAll('.movie-title')].map(node=>node.textContent)).toEqual([match.title,match.title]);
+    expect([...results[0].querySelectorAll('.position')].map(node=>node.textContent)).toEqual(['#2','#3']);
+    expect(results[0].querySelector('.movie-link')?.getAttribute('href')).toBe(`#/movie/${match.id}`);
+    expect(results[0].textContent).toContain('1998 · 100 min · MA15+');
+    expect(results[0].textContent).toContain('A Director');
+    expect(results[0].textContent).toContain("Member 2's week");
+    expect(results[0].textContent).toContain('1 September 2026');
+    expect(results[0].querySelector('[aria-label="Edit event"]')?.getAttribute('href')).toBe(`#/event/${recent.id}`);
+    expect(harness.container.querySelector('.history-cycle-order')?.getAttribute('aria-label')).toBe('Recorded turn order: Member 2, Member 2');
+    expect(harness.container.textContent).toContain('Ungrouped events');
+    expect(data.sessions[1].movies.map(movie=>movie.title)).toEqual(['Film 0',match.title,match.title]);
+  });
+  it('resets to page one on focus, paginates matches, clears on blur and restores the host-filtered view',async()=>{
+    const data=archive();
+    data.sessions=data.sessions.map(session=>({...session,movies:[{...movies[0],title:session.cycle_id==='cycle-1'?'Night of Lanterns':'Night Drive'}]}));
+    await mountHistory(data);
+    await click(button('Next'));
+    expect(cycleIds()).toEqual(['cycle-cycle-1']);
+    const field=titleSearch();
+    await act(async()=>field.focus());
+    expect(cycleIds()).toHaveLength(10);
+    await input(field,'NIGHT');
+    expect(document.activeElement).toBe(field);
+    expect(harness.container.textContent).toContain('Page 1 of 2 · 11 cycles');
+    await click(button('Next'));
+    expect(harness.container.textContent).toContain('Page 2 of 2 · 11 cycles');
+    await input(field,'Lantern');
+    expect(cycleIds()).toEqual(['cycle-cycle-1']);
+    expect(harness.container.textContent).toContain('Page 1 of 1 · 1 cycle');
+    expect(button('Previous').disabled).toBe(true);expect(button('Next').disabled).toBe(true);
+    expect([...harness.container.querySelectorAll('.archive-tools select:first-of-type option')].some(option=>option.getAttribute('value')==='cycle-11')).toBe(false);
+    await input(field,'missing title');
+    expect(harness.container.querySelector('.empty-state')?.textContent).toContain('No matching films');
+    expect(cycleIds()).toEqual([]);
+    expect(harness.container.querySelector('.history-pagination')).toBeNull();
+    expect(document.activeElement).toBe(field);
+    await act(async()=>field.blur());
+    expect(field.value).toBe('');expect(cycleIds()).toHaveLength(10);
+    await select(1,'classics');await searchTitle('Night Drive');
+    expect(harness.container.textContent).toContain('No matching films');
+    await act(async()=>field.blur());
+    expect(field.value).toBe('');expect(cycleIds()).toEqual(['cycle-cycle-1']);
+    expect(api.catalog).toHaveBeenCalledOnce();
+  });
   it('pages ten cycles in existing order with matching controls, jumps after mounting and resets on host filtering',async () => {
     await mountHistory();
     expect([...harness.container.querySelectorAll('section[id^="cycle-"]')].map(node => node.id)).toEqual(Array.from({length:10},(_,i)=>`cycle-cycle-${11-i}`));

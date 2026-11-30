@@ -43,10 +43,6 @@ Support television series, miniseries, anthology episodes and other non-movie sc
 
 Provide a curated retrospective for an individual member, distinct from participant-filtered Metrics. Use existing History and Metrics to show hosting, films brought, runtime, characteristic genres, directors, themes and milestones. Emphasise personal patterns over comparisons, without unnecessary persisted aggregates or duplicate reports.
 
-### P32 - History search
-
-Search History by film title to find whether, when and by whom a film was brought. Preserve repeated appearances, ordering, filtering and pagination. Show year and event context and link to the relevant historical record.
-
 ### P33 - Metrics title uniformity
 
 Revisit Metrics typography using the [display-case audit](docs/audits/METRICS_TYPOGRAPHY_AUDIT.md). Assess titles, labels, legends and other cases separately to identify which differences should be unified and which have a deliberate semantic or responsive purpose.
