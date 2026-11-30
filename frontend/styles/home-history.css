@@ -94,6 +94,7 @@
 .home-session-card .movie-title,.home-rank-card .movie-title { overflow-wrap: anywhere; }
 .home-session-card .position,.home-rank-card .rank-number { min-width: 2ch; }
 .home-rank-card { gap: var(--space-12); }
+.home-rank-card .long-runtime { color: var(--ruby); }
 .home-rank-card .ranking-score { gap: var(--space-8); }
 
 .history-event-identity { max-width: 12ch; overflow-wrap: anywhere; }

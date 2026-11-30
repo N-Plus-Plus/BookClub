@@ -42,15 +42,15 @@ export function MovieLink({movie,children,className = ''}: {movie: Movie; childr
   return <a className={`movie-link ${className}`} href={`#/movie/${movie.id}`} aria-label={movie.title}>{children ?? <span className="movie-title">{movie.title}</span>}</a>;
 }
 type CompactFilm = Pick<Movie,'title'|'year'> & Partial<Pick<Movie,'runtime'|'au_classification'|'director'>>;
-export function FilmInformation({movie,children,beforeMetadata,titleBadge,titleHeading = false,directorClassName = ''}: {movie: CompactFilm;children?: ReactNode;beforeMetadata?:ReactNode;titleBadge?: ReactNode;titleHeading?: boolean;directorClassName?: string}) {
+export function FilmInformation({movie,children,beforeMetadata,titleBadge,titleHeading = false,directorClassName = '',highlightRuntime}: {movie: CompactFilm;children?: ReactNode;beforeMetadata?:ReactNode;titleBadge?: ReactNode;titleHeading?: boolean;directorClassName?: string;highlightRuntime?: boolean}) {
   const director = movie.director?.trim();
   const Title = titleHeading ? 'h3' : 'span';
   return <div className="movie-copy">{titleBadge ? <div className="film-title-line"><Title className="movie-title">{movie.title}</Title>{titleBadge}</div> : <Title className="movie-title">{movie.title}</Title>}
-    {beforeMetadata}<p className="meta">{movie.year ?? 'Year unknown'}{movie.runtime ? ` · ${movie.runtime} min` : ''}{movie.au_classification ? ` · ${movie.au_classification}` : ''}</p>
+    {beforeMetadata}<p className="meta">{movie.year ?? 'Year unknown'}{movie.runtime ? <> · {highlightRuntime ? <span className="long-runtime">{movie.runtime}</span> : movie.runtime} min</> : ''}{movie.au_classification ? ` · ${movie.au_classification}` : ''}</p>
     {director && director.toLowerCase() !== 'unknown' && <p className={`meta film-director ${directorClassName}`.trim()}>{movie.director}</p>}{children}</div>;
 }
-export function MovieRow({movie,children,variant,position}: {movie: Movie; children?: ReactNode;variant?: 'candidate';position?: number}) {
-  return <MovieLink movie={movie} className={`movie-row${variant ? ' candidate-film' : ''}`}>{position !== undefined && <span className="position">#{position}</span>}<Poster movie={movie} /><FilmInformation movie={movie} directorClassName={variant ? 'candidate-director' : undefined}>{children}</FilmInformation></MovieLink>;
+export function MovieRow({movie,children,variant,position,highlightRuntime}: {movie: Movie; children?: ReactNode;variant?: 'candidate';position?: number;highlightRuntime?: boolean}) {
+  return <MovieLink movie={movie} className={`movie-row${variant ? ' candidate-film' : ''}`}>{position !== undefined && <span className="position">#{position}</span>}<Poster movie={movie} /><FilmInformation movie={movie} directorClassName={variant ? 'candidate-director' : undefined} highlightRuntime={highlightRuntime}>{children}</FilmInformation></MovieLink>;
 }
 export function CompactSeenSummary({movie,members = [],showUnknownNames = false,className = ''}: {movie: Movie;members?: readonly Member[];showUnknownNames?: boolean;className?: string}) {
   const r = movie.ranking!;
@@ -148,5 +148,6 @@ export function RankingScore({movie,compact = false,variant,members = []}: {memb
 }
 export function RankingCard({movie,rank,compact = false,variant,action,members}: {members?: readonly Member[]; action?: ReactNode; movie: Movie; rank?: number; compact?: boolean; variant?: 'home' | 'classics'}) {
   const r = movie.ranking!;
-  return <article className={variant === 'home' ? 'card rank-card home-rank-card' : variant === 'classics' ? 'ranking-row classics-ranking-row' : compact ? 'ranking-row' : 'card rank-card'}>{action}<div className="candidate-identity"><span className="rank-number">{rank ? (variant ? `#${rank}` : String(rank).padStart(2,'0')) : r.eligible ? '—' : 'DQ'}</span><MovieRow movie={movie} variant={variant ? 'candidate' : undefined}>{variant && <CompactSeenSummary movie={movie} members={members} showUnknownNames={variant === 'classics'} className={variant === 'home' ? 'home-candidate-seen' : undefined} />}</MovieRow></div><RankingScore movie={movie} compact={compact} variant={variant} members={members} /></article>;
+  const highlightRuntime = variant === 'home' && (movie.runtime ?? 0) >= 165;
+  return <article className={variant === 'home' ? 'card rank-card home-rank-card' : variant === 'classics' ? 'ranking-row classics-ranking-row' : compact ? 'ranking-row' : 'card rank-card'}>{action}<div className="candidate-identity"><span className="rank-number">{rank ? (variant ? `#${rank}` : String(rank).padStart(2,'0')) : r.eligible ? '—' : 'DQ'}</span><MovieRow movie={movie} variant={variant ? 'candidate' : undefined} highlightRuntime={highlightRuntime}>{variant && <CompactSeenSummary movie={movie} members={members} showUnknownNames={variant === 'classics'} className={variant === 'home' ? 'home-candidate-seen' : undefined} />}</MovieRow></div><RankingScore movie={movie} compact={compact} variant={variant} members={members} /></article>;
 }

@@ -35,21 +35,21 @@ Depends on: P5
 
 ## Approved unfinished work
 
-### P30 - Non-movie screen works
-
-Support television series, miniseries, anthology episodes and other non-movie screen works. Establish content and provider identity granularity, canonical records, runtime/year/title presentation, search/import and appropriate UI treatment. Preserve movie behaviour and historical records.
-
-### P31 - Personal member retrospective
-
-Provide a curated retrospective for an individual member, distinct from participant-filtered Metrics. Use existing History and Metrics to show hosting, films brought, runtime, characteristic genres, directors, themes and milestones. Emphasise personal patterns over comparisons, without unnecessary persisted aggregates or duplicate reports.
-
-### P33 - Metrics title uniformity
+### P20 - Metrics title uniformity
 
 Revisit Metrics typography using the [display-case audit](docs/audits/METRICS_TYPOGRAPHY_AUDIT.md). Assess titles, labels, legends and other cases separately to identify which differences should be unified and which have a deliberate semantic or responsive purpose.
+
+### P40 - Personal member retrospective
+
+Provide a curated retrospective for an individual member, distinct from participant-filtered Metrics. Use existing History and Metrics to show hosting, films brought, runtime, characteristic genres, directors, themes and milestones. Emphasise personal patterns over comparisons, without unnecessary persisted aggregates or duplicate reports.
 
 ### P50 - Cross-device freshness
 
 Help open sessions detect changes from another device or browser. Prefer focus or age-based revalidation before continuous polling, reusing refresh and reconciliation mechanisms while protecting unsaved work, pending Seen answers and ongoing interactions.
+
+### P90 - Non-movie screen works
+
+**Support non-movie screen works.** Introduce an optional, explicitly invoked television search within the existing selection journey. Allow users to find television programmes, browse seasons and select individual or multiple episodes for inclusion in BookClub events. Preserve accurate provider identities, titles, release dates, runtimes and available ratings without incorrectly attributing parent-series scores. Keep television content entirely separate from default movie search results and preserve existing movie behaviour and historical records. No automatic eligibility classification is required.
 
 ## Maintenance
 

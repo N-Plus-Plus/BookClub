@@ -165,7 +165,7 @@ describe('History cycle archive',() => {
 
 it('Home shows only the top two eligible rankable Classics with summary scores',async()=>{
   const scores=[{provider:'imdb',metric:'rating',raw_value:8,raw_scale:10,normalized_value:80,vote_count:null,fetched_at:'2026-01-01'},{provider:'rottentomatoes',metric:'audience',raw_value:90,raw_scale:100,normalized_value:90,vote_count:null,fetched_at:'2026-01-01'},{provider:'rottentomatoes',metric:'critic',raw_value:85,raw_scale:100,normalized_value:85,vote_count:null,fetched_at:'2026-01-01'}];
-  const pool=movies.slice(0,5).map((m,i)=>({...m,classic:true,scores:i===3?[]:scores,seen:[{member_id:'member-2',seen:i===4?1:0,updated_at:'2026-01-01'}],ranking:rankMovie(i===3?[]:scores,[{member_id:'member-2',seen:i===4?1:0,updated_at:'2026-01-01'}],catalog.members)}));
+  const pool=movies.slice(0,5).map((m,i)=>({...m,runtime:i===0?164:i===1?165:m.runtime,classic:true,scores:i===3?[]:scores,seen:[{member_id:'member-2',seen:i===4?1:0,updated_at:'2026-01-01'}],ranking:rankMovie(i===3?[]:scores,[{member_id:'member-2',seen:i===4?1:0,updated_at:'2026-01-01'}],catalog.members)}));
   await act(async()=>harness.root.unmount());harness.root=createRoot(harness.container);
   vi.mocked(api.catalog).mockResolvedValue({...catalog,movies:pool,sessions:[{id:'last',event_date:'2026-01-01',date_precision:'exact',host_member_id:'member-2',kind:'hosted',cycle_id:null,cycle_slot:2,legacy_cycle_label:null,movies:pool.slice(0,2)}]});
   window.location.hash='/home';await act(async()=>harness.root.render(createElement(App)));await flush();
@@ -184,9 +184,14 @@ it('Home shows only the top two eligible rankable Classics with summary scores',
   const top=sortClassics(pool).filter(m=>m.ranking?.eligible&&m.ranking.rankable).slice(0,2);
   expect([...cards].map(e=>e.querySelector('a')?.getAttribute('href'))).toEqual(top.map(m=>'#/movie/'+m.id));
   expect([...cards].map(e=>e.querySelector('.rank-number')?.textContent)).toEqual(['#1','#2']);
+  expect(cards[0].querySelector('.movie-copy .meta')?.textContent).toBe('1998 · 164 min');
+  expect(cards[0].querySelector('.long-runtime')).toBeNull();
+  expect(cards[1].querySelector('.long-runtime')?.textContent).toBe('165');
+  expect(cards[1].querySelector('.movie-copy .meta')?.textContent).toBe('1998 · 165 min');
+  expect(home.querySelector('.home-session-card .long-runtime')).toBeNull();
   for(const card of cards){expect(card.querySelectorAll('.home-candidate-seen')).toHaveLength(1);expect(card.querySelector('.home-candidate-seen')?.parentElement?.className).toBe('movie-copy');expect(card.querySelector('.ranking-score > .meta')).toBeNull();expect(card.textContent).toContain("0 Seen · 1 Haven't · 0 Unknown");expect([...card.querySelectorAll('.ranking-source-scores > span')].map(node=>node.textContent)).toEqual(['IMDb 80','RT-A 90','RT-C 85']);expect(card.textContent).not.toMatch(/Ranked|residual score|Score breakdown/);expect(card.querySelector('details,.score,.badge')).toBeNull();}
   expect(harness.container.querySelector('.home-session-card .eyebrow')?.textContent).toBe('1 January 2026');
-  await navigate('classics');expect(harness.container.querySelector('.ranking-row .score, .ranking-row details')).toBeNull();expect(harness.container.querySelector('.ranking-row')?.textContent).toContain('IMDb 80');
+  await navigate('classics');expect(harness.container.querySelector('.ranking-row .score, .ranking-row details, .ranking-row .long-runtime')).toBeNull();expect(harness.container.querySelector('.ranking-row')?.textContent).toContain('IMDb 80');
 });
 
 it('History hides other-host edits and member admin actions without fetching audits',async()=>{
