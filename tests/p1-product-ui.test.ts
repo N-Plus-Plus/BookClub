@@ -10,12 +10,14 @@ import { patchCatalogMovie } from '../frontend/seen-answers';
 import { rankMovie } from '../shared/ranking';
 import { api } from '../frontend/api';
 import type { Catalog, Movie, Rotation, Session } from '../shared/types';
-vi.mock('../frontend/api',()=>({api:{dataHealth:vi.fn(async()=>({films:[],scanned:0,next:null,partial:false})),predictions:vi.fn(async()=>[]),maintenanceJobs:vi.fn(async()=>({jobs:[]})),collectionRosterStatus:vi.fn(async()=>({collections:[],unavailable:null})),maintainCollectionRosters:vi.fn(),maintenanceCoverage:vi.fn(async()=>({checks:[],negativeScores:[],enrichment:[],evidence:[],evidenceSupported:true,fieldsSupported:true,fields:[],unavailable:{tmdb:null,omdb:null,mdblist:null},next:null})),saveSession:vi.fn(),search:vi.fn(),preview:vi.fn(),detail:vi.fn(),enrichProvider:vi.fn(),scoreMaintenanceStatus:vi.fn(async()=>({candidateIds:['f1'],eligibleDimensions:1,unavailableDimensions:0,unavailableFilms:0}))},ApiClientError:class extends Error {fields=[];}}));
+vi.mock('../frontend/api',()=>({api:{dataHealth:vi.fn(async()=>({films:[],scanned:0,next:null,partial:false})),predictions:vi.fn(async()=>[]),maintenanceJobs:vi.fn(async()=>({jobs:[]})),collectionRosterStatus:vi.fn(async()=>({collections:[],unavailable:null})),maintainCollectionRosters:vi.fn(),maintenanceCoverage:vi.fn(async()=>({checks:[],negativeScores:[],enrichment:[],evidence:[],evidenceSupported:true,fieldsSupported:true,fields:[],unavailable:{tmdb:null,omdb:null,mdblist:null},next:null})),saveSession:vi.fn(),search:vi.fn(),preview:vi.fn(),detail:vi.fn(),createMovie:vi.fn(),enrichProvider:vi.fn(),scoreMaintenanceStatus:vi.fn(async()=>({candidateIds:['f1'],eligibleDimensions:1,unavailableDimensions:0,unavailableFilms:0}))},ApiClientError:class extends Error {fields=[];}}));
 let root:Root,container:HTMLDivElement,catalog:Catalog;
 const rotation:Rotation={id:1,cycle_id:null,nominal_slot:5,version:9,updated_at:''};
 const saved=vi.fn();
 const button=(name:string)=>[...container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent===name)!;
 const click=async(element:HTMLElement)=>act(async()=>element.click());
+const choices=()=>[...container.querySelectorAll<HTMLInputElement>('.classics-attestation input')];
+const action=(label:string)=>container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 function film(i:number):Movie{
  const seen=[{member_id:'member',seen:0,updated_at:''}],scores=[{provider:'imdb',metric:'rating',raw_value:10-i,raw_scale:10,normalized_value:100-i*10,vote_count:1,fetched_at:'',retrieved_via:'omdb'}];
  return {id:`f${i}`,title:`Film ${i}`,original_title:null,year:2000,runtime:100,release_date:null,overview:null,genres:[],assets:[],external_ids:[{provider:'tmdb',external_id:String(i)},{provider:'imdb',external_id:`tt000000${i}`}],scores,seen,classic:true,ranking:rankMovie(scores,seen,[{id:'member',display_name:'Member',active:1,sort_order:1}],i)};
@@ -23,24 +25,61 @@ function film(i:number):Movie{
 const renderEvent=async(options:Partial<Parameters<typeof EventScreen>[0]>={})=>act(async()=>root.render(h(EventScreen,{catalog,rotation,writesEnabled:true,onMovie:()=>{},onSaved:saved,viewer:null,...options})));
 beforeEach(()=>{vi.clearAllMocks();localStorage.clear();Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});HTMLElement.prototype.scrollIntoView=vi.fn();container=document.createElement('div');document.body.appendChild(container);root=createRoot(container);catalog={members:[{id:'member',display_name:'Member',active:1,sort_order:1}],movies:[film(3),film(1),film(2),{...film(4),ranking:null}],sessions:[],cycles:[]};vi.mocked(api.saveSession).mockResolvedValue({});});
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
-it.each([0,1,2,3])('attests only available ranked films (%i), locking first two and initially excluding third',async count=>{
+it.each([0,1,2,3])('offers up to three available ranked films (%i) and validates an empty lineup',async count=>{
  catalog.movies=catalog.movies.filter(movie=>Number(movie.id.slice(1))<=count || movie.id==='f4');await renderEvent();
- const choices=[...container.querySelectorAll<HTMLInputElement>('.classics-attestation input')];expect(choices).toHaveLength(count);
- for(const [index,choice] of choices.entries()){expect(choice.checked).toBe(index<2);expect(choice.disabled).toBe(index<2);expect(choice.getAttribute('aria-label')).toContain(index<2?'required next Classic':'optional third Classic');}
- expect(container.querySelector('.classics-attestation')?.textContent).not.toContain('Film 4');expect(container.textContent).toContain('Add another film');
- if(count){await click(button('Save event'));expect(api.saveSession).toHaveBeenLastCalledWith(expect.objectContaining({movie_ids:Array.from({length:Math.min(count,2)},(_,i)=>`f${i+1}`),complete_turn:true,turn_version:9}),undefined);}
- else {expect(container.textContent).toContain('No eligible ranked Classics');await click(button('Save event'));expect(api.saveSession).not.toHaveBeenCalled();}
+ expect(choices().map(choice=>choice.getAttribute('aria-label'))).toEqual(Array.from({length:count},(_,i)=>`Film ${i+1}`));
+ expect(choices().every(choice=>!choice.checked && !choice.disabled)).toBe(true);
+ expect(container.textContent).toContain('Find a film');
+ if (!count) expect(container.textContent).toContain('No eligible ranked Classics');
+ await click(button('Save event'));
+ expect(container.querySelector('#error-movie_ids')?.textContent).toBe('Add at least one film.');
+ expect(api.saveSession).not.toHaveBeenCalled();
 });
-it('optional toggle submits once, removes on uncheck, and manual confirmation cannot duplicate locked recommendations',async()=>{
- await renderEvent();const third=container.querySelectorAll<HTMLInputElement>('.classics-attestation input')[2];await click(third);await renderEvent({confirmedMovie:catalog.movies.find(movie=>movie.id==='f1')!});await click(button('Save event'));
- expect(api.saveSession).toHaveBeenLastCalledWith(expect.objectContaining({movie_ids:['f1','f2','f3']}),undefined);
- await click(third);await renderEvent({confirmedMovie:film(5)});await click(button('Save event'));expect(api.saveSession).toHaveBeenLastCalledWith(expect.objectContaining({movie_ids:['f1','f2','f5']}),undefined);
- expect(container.querySelector('button[aria-label="Remove Film 1"]')).toBeNull();
+it.each([[3],[2],[1],[3,2],[3,1],[2,1],[3,2,1]].map(order=>({order})))('saves only the selected recommendations in selection order ($order)',async({order})=>{
+ await renderEvent();
+ for (const rank of order) await click(choices()[rank-1]);
+ await click(button('Save event'));
+ expect(api.saveSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({movie_ids:order.map(rank=>`f${rank}`),complete_turn:true,turn_version:9}),undefined);
+ expect(saved).toHaveBeenCalledOnce();
 });
-it('catalogue rerender retains locked seeds and removes a now-ineligible optional film',async()=>{
- await renderEvent();await click(container.querySelectorAll<HTMLInputElement>('.classics-attestation input')[2]);
+it('saves a single off-list film when all three recommendations are available',async()=>{
+ await renderEvent({confirmedMovie:catalog.movies.find(movie=>movie.id==='f4')!});
+ expect(choices().every(choice=>!choice.checked)).toBe(true);
+ await click(button('Save event'));
+ expect(api.saveSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({movie_ids:['f4'],kind:'classics',host_member_id:null}),undefined);
+});
+it('adds a newly created film to the Classics lineup through manual entry',async()=>{
+ const manual={...film(5),title:'A new manual film',classic:false,ranking:null,appearances:[]};
+ vi.mocked(api.createMovie).mockResolvedValue(manual);
+ await renderEvent();await click(choices()[1]);
+ await click(button('Add a film manually'));
+ const title=container.querySelector<HTMLInputElement>('.manual-form input[maxlength="300"]')!;
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(title,manual.title);title.dispatchEvent(new Event('input',{bubbles:true}));});
+ await click(button('Create & add film'));await click(button('Save event'));
+ expect(api.createMovie).toHaveBeenCalledExactlyOnceWith({title:manual.title});
+ expect(api.saveSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({movie_ids:['f2',manual.id]}),undefined);
+});
+it('synchronises both selection paths by film ID and supports reordering and removal across the whole lineup',async()=>{
+ await renderEvent();await click(choices()[2]);
+ await renderEvent({confirmedMovie:film(4)});
+ await renderEvent({confirmedMovie:film(1)});
+ await renderEvent({confirmedMovie:{...film(3),title:'Same film from inspection'}});
+ expect(choices().map(choice=>choice.checked)).toEqual([true,false,true]);
+ expect(container.querySelectorAll('.lineup-list > li')).toHaveLength(3);
+ await click(action('Move Film 4 earlier'));
+ await click(choices()[2]);expect(action('Remove Film 3')).toBeNull();
+ await click(action('Remove Film 1'));expect(choices()[0].checked).toBe(false);
+ await click(choices()[1]);await click(action('Move Film 2 earlier'));
+ await click(button('Save event'));
+ expect(api.saveSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({movie_ids:['f2','f4']}),undefined);
+});
+it('preserves selected films when recommendations or turn completion change',async()=>{
+ await renderEvent();await click(choices()[2]);
  catalog={...catalog,movies:catalog.movies.map(movie=>movie.id==='f3'?{...movie,ranking:{...movie.ranking!,eligible:false}}:movie)};await renderEvent();
- expect(container.querySelectorAll('.classics-attestation input')).toHaveLength(2);await click(button('Save event'));expect(api.saveSession).toHaveBeenLastCalledWith(expect.objectContaining({movie_ids:['f1','f2']}),undefined);
+ expect(choices()).toHaveLength(2);
+ await click(container.querySelector<HTMLInputElement>('#event-form input[type=checkbox]')!);
+ expect(choices()).toHaveLength(0);
+ await click(button('Save event'));expect(api.saveSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({movie_ids:['f3'],complete_turn:false}),undefined);
 });
 it.each(['member','historical'])('does not inject recommendations into %s event',async mode=>{
  await renderEvent(mode==='member'?{rotation:{...rotation,nominal_slot:2}}:{initial:{id:'old',kind:'classics',movies:[film(4)],event_date:'2000-01-01',date_precision:'exact',cycle_id:null,cycle_slot:5,host_member_id:null,legacy_cycle_label:null} as Session});expect(container.querySelector('.classics-attestation')).toBeNull();

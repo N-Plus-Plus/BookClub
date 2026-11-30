@@ -1,4 +1,4 @@
-// Synthetic responsive AU availability/Classics attestation; all provider/API requests blocked.
+// Synthetic responsive AU availability and Classics Event selection; all provider/API requests blocked.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { chromium } from './global-playwright.cjs';
@@ -23,9 +23,14 @@ try{
  for(const width of [320,390,720,1440]){
   await page.setViewportSize({width,height:900});await page.goto('http://localhost:10260/#/event');await page.locator('.classics-attestation').waitFor();
   const choices=page.locator('.classics-attestation input');assert.equal(await choices.count(),3);
-  for(let i=0;i<2;i++){assert(await choices.nth(i).isChecked());assert(await choices.nth(i).isDisabled());}
-  assert(!await choices.nth(2).isChecked());await choices.nth(2).check();await page.getByRole('button',{name:'Save event',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.saved.movie_ids),['f1','f2','f3']);
-  await choices.nth(2).uncheck();await page.getByRole('button',{name:'Save event',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.saved.movie_ids),['f1','f2']);
+  for(const choice of await choices.all()){assert(!await choice.isChecked());assert(await choice.isEnabled());}
+  const save=page.getByRole('button',{name:'Save event',exact:true});
+  await save.click();await page.getByText('Add at least one film.').waitFor();assert.equal(await page.evaluate(()=>window.saved),undefined);
+  await choices.nth(2).press('Space');assert(await choices.nth(2).isChecked());
+  assert(await choices.nth(2).evaluate(element=>document.activeElement===element));
+  await choices.nth(0).check();await save.click();assert.deepEqual(await page.evaluate(()=>window.saved.movie_ids),['f3','f1']);
+  await page.getByRole('button',{name:/Remove .* 3$/}).click();assert(!await choices.nth(2).isChecked());
+  await save.click();assert.deepEqual(await page.evaluate(()=>window.saved.movie_ids),['f1']);
   assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1));await page.screenshot({path:`.verification/p1-product/classics-${width}.png`,fullPage:true});
   await page.goto('http://localhost:10260/?builder#/builder');await page.locator('.au-availability').first().waitFor();
   assert((await page.locator('.au-availability').first().innerText()).includes('Stream: Netflix'));assert((await page.locator('.au-availability').first().innerText()).includes('Rent: Apple'));

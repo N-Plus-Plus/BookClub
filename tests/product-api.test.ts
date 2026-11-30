@@ -5,7 +5,7 @@ import worker from '../worker/src/index';
 
 
 
-import type { Catalog, HistoryAudit } from '../shared/types';
+import type { Catalog, HistoryAudit, Movie } from '../shared/types';
 
 import { local, env, call, data, builder, turn, session, sessionData } from './helpers/product-api';
 
@@ -38,6 +38,22 @@ describe('explicit rotation, Classics and History',()=>{
     await call('/sessions/demo-classics','DELETE',undefined,2);
     const before=await turn(),seen=local.sqlite.prepare('SELECT * FROM seen_states ORDER BY movie_id,member_id').all();
     expect((await session({kind:'classics',host_member_id:null,cycle_id:before.cycle_id,cycle_slot:5,event_date:'1999-01-01'})).status).toBe(201);expect(await turn()).toEqual(before);expect(local.sqlite.prepare("SELECT seen FROM seen_states WHERE movie_id='moon'").all()).toEqual(Array.from({length:4},()=>({seen:1})));expect(local.sqlite.prepare("SELECT * FROM seen_states WHERE movie_id<>'moon' ORDER BY movie_id,member_id").all()).toEqual(seen.filter(row=>row.movie_id!=='moon'));
+  });
+  it.each([false,true])('persists exactly the chosen Classics lineup and Seen evidence (mixed: %s)',async mixed=>{
+    await call('/sessions/demo-classics','DELETE',undefined,2);
+    const manual=await data<Movie>(await call('/movies','POST',{title:'An off-list film',year:2026}));
+    const movieIds=mixed ? [manual.id,'stalker','paris'] : [manual.id];
+    const seenRows=()=>local.sqlite.prepare('SELECT * FROM seen_states ORDER BY movie_id,member_id').all();
+    const before=seenRows().filter(row=>!movieIds.includes(String(row.movie_id)));
+    const state=await turn();
+    const event=await sessionData(await session({cycle_id:state.cycle_id,cycle_slot:5,complete_turn:true,turn_version:state.version,movie_ids:movieIds}));
+    expect(event).toMatchObject({kind:'classics',host_member_id:null,completed_turn_version:state.version});
+    const persisted=(await data<Catalog>(await call('/catalog'))).sessions.find(row=>row.id===event.id);
+    expect(persisted?.movies.map(movie=>movie.id)).toEqual(movieIds);
+    const after=seenRows();
+    for (const id of movieIds) expect(after.filter(row=>row.movie_id===id).map(row=>row.seen)).toEqual([1,1,1,1]);
+    expect(after.filter(row=>!movieIds.includes(String(row.movie_id)))).toEqual(before);
+    expect(await turn()).toMatchObject({nominal_slot:1,cycle_id:null,version:state.version+1});
   });
   it('follows 1→2→3→4→5→next 1 with independent dates, derived host and permanent anchor',async()=>{
     local.sqlite.exec('UPDATE club_rotation SET cycle_id=NULL,nominal_slot=1,version=version+1');

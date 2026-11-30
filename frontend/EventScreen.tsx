@@ -13,20 +13,16 @@ import { FilmPicker } from './FilmPicker';
 import { TurnFields } from './TurnFields';
 import { routeEventValidation } from './event-validation';
 export function EventScreen({catalog,writesEnabled,onMovie,onSaved,readJournalMutation = operation=>operation(),rotation,initial,prefillMovieIds,onPrefillConsumed,onInspect,confirmedMovie,onConfirmedConsumed}: {catalog: Catalog; writesEnabled: boolean; onMovie: (m: Movie) => void; onSaved: (s: JournalMutationResult) => void;readJournalMutation?:JournalMutationReader; rotation: Rotation | null; viewer: Viewer | null; initial?: Session; prefillMovieIds?: string[] | null; onPrefillConsumed?: () => void; onInspect?: (candidate: FilmCandidate, preview?: TmdbPreview, pending?: Promise<TmdbPreview>) => void; confirmedMovie?: Movie | null; onConfirmedConsumed?: () => void}) {
-  const [recommendations] = useState(() => !initial && Boolean(rotation && isClassicsTurn(rotation)) ? sortClassics(catalog.movies.filter(movie=>movie.classic && movie.ranking?.eligible && movie.ranking.rankable)).slice(0,3) : []);
-  const [optional,setOptional] = useState(false);
+  const currentClassics = !initial && Boolean(rotation && isClassicsTurn(rotation));
+  const index = catalogIndex(catalog);
   const [date,setDate] = useState(initial?.event_date ?? localToday());
   const [cycle,setCycle] = useState(initial ? initial.cycle_id ?? '' : rotation?.cycle_id ?? ''), [slot,setSlot] = useState<number | null>(initial ? initial.cycle_slot : rotation?.nominal_slot ?? null), [complete,setComplete] = useState(!initial);
   const [precision,setPrecision] = useState<Session['date_precision']>(initial?.date_precision ?? 'exact');
-  const [selected,setSelected] = useState<Movie[]>(() => initial?.movies ?? (prefillMovieIds ?? []).flatMap(id => { const movie = catalogIndex(catalog).movieById.get(id); return movie ? [movie] : []; })), [error,setError] = useState(''), [busy,setBusy] = useState(false);
-  const attesting = !initial && complete && Boolean(rotation && isClassicsTurn(rotation));
-  const candidates = recommendations.filter((movie,index)=>index<2 || catalogIndex(catalog).movieById.get(movie.id)?.ranking?.eligible && catalogIndex(catalog).movieById.get(movie.id)?.ranking?.rankable);
-  const chosen = attesting ? candidates.filter((_,index)=>index<2 || optional) : [];
-  const lineup = attesting ? [...new Map([...chosen,...selected.filter(movie=>!recommendations.some(candidate=>candidate.id===movie.id))].map(movie=>[movie.id,movie])).values()] : selected;
-  const selectAdditional = (movies: Movie[]) => {
-    if (attesting && movies.some(movie=>movie.id===recommendations[2]?.id)) setOptional(true);
-    setSelected(attesting ? movies.filter(movie=>!recommendations.some(candidate=>candidate.id===movie.id)) : movies);
-  };
+  const [selected,setSelected] = useState<Movie[]>(() => initial?.movies ?? (prefillMovieIds ?? []).flatMap(id => { const movie = index.movieById.get(id); return movie ? [movie] : []; })), [error,setError] = useState(''), [busy,setBusy] = useState(false);
+  const [selectionPending,setSelectionPending] = useState(false);
+  const showRecommendations = currentClassics && complete;
+  const recommendations = showRecommendations ? sortClassics(catalog.movies.filter(movie=>movie.classic && movie.ranking?.eligible && movie.ranking.rankable)).slice(0,3) : [];
+  const lineup = currentClassics ? [...new Map(selected.map(movie=>[movie.id,movie])).values()] : selected;
   const prefillSeeded = useRef(!initial && Boolean(prefillMovieIds));
   useEffect(() => { if (prefillSeeded.current) { prefillSeeded.current = false; onPrefillConsumed?.(); } },[onPrefillConsumed]);
   const consumedMovie = useRef<Movie | null>(null);
@@ -34,11 +30,10 @@ export function EventScreen({catalog,writesEnabled,onMovie,onSaved,readJournalMu
     if (!confirmedMovie) { consumedMovie.current = null; return; }
     if (confirmedMovie && consumedMovie.current !== confirmedMovie) {
       consumedMovie.current = confirmedMovie;
-      if (attesting && confirmedMovie.id===recommendations[2]?.id) setOptional(true);
-      else setSelected(current => attesting ? [...new Map([...current,confirmedMovie].filter(movie=>!recommendations.some(candidate=>candidate.id===movie.id)).map(movie=>[movie.id,movie])).values()] : [...current,confirmedMovie]);
+      setSelected(current => currentClassics && current.some(movie=>movie.id===confirmedMovie.id) ? current : [...current,confirmedMovie]);
       onConfirmedConsumed?.();
     }
-  },[confirmedMovie,onConfirmedConsumed,attesting,recommendations]);
+  },[confirmedMovie,onConfirmedConsumed,currentClassics]);
   const [correctAnchor,setCorrectAnchor] = useState(false);
   const workflow = useRef<HTMLDivElement>(null);
   const formError = useRef<HTMLParagraphElement>(null);
@@ -59,9 +54,10 @@ export function EventScreen({catalog,writesEnabled,onMovie,onSaved,readJournalMu
     });
   };
   const fieldError = (name: string) => fields[name] ? <p id={`error-${name}`} className="error-message" role="alert">{fields[name]}</p> : null;
-  const anchorChanged = initial?.cycle_slot === 1 && Boolean(initial.cycle_id) && precision === 'exact' && date !== catalogIndex(catalog).cycleById.get(initial.cycle_id ?? '')?.rough_date;
+  const anchorChanged = initial?.cycle_slot === 1 && Boolean(initial.cycle_id) && precision === 'exact' && date !== index.cycleById.get(initial.cycle_id ?? '')?.rough_date;
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (selectionPending) return;
     const failures: Record<string,string> = {};
     if (!date) failures.event_date = 'Choose the actual event date.';
     if (anchorChanged && !correctAnchor) failures.correct_anchor = 'Confirm this cycle anchor correction.';
@@ -79,6 +75,20 @@ export function EventScreen({catalog,writesEnabled,onMovie,onSaved,readJournalMu
     {!initial ? <TurnFields showCompletion={false} errors={fields} catalog={catalog} rotation={rotation} complete={complete} onComplete={value => { setComplete(value); if (value && rotation) { setPrecision('exact'); } }} cycle={cycle} onCycle={setCycle} slot={slot} onSlot={setSlot} /> : <p className="meta">Editing History never advances or rewinds rotation. Published planning metadata is permanent.</p>}
     {initial && <details className="utility-disclosure"><summary>Historical date precision</summary><label className="input-label">Date precision<select name="date_precision" aria-invalid={Boolean(fields.date_precision)} aria-describedby={fields.date_precision ? 'error-date_precision' : undefined} className="field__input" value={precision} onChange={e => setPrecision(e.target.value as typeof precision)}><option value="exact">Exact event date</option><option value="cycle_rough">Cycle started</option><option value="unknown">Unknown - sorting date only</option></select></label>{fieldError('date_precision')}</details>}
     </section></form>
-    <div tabIndex={-1} aria-invalid={Boolean(fields.movie_ids)} aria-describedby={fields.movie_ids ? 'error-movie_ids' : undefined} className="stack" ref={element => { if (element) element.setAttribute('name','movie_ids'); }}>{fieldError('movie_ids')}{attesting && <section className="card stack classics-attestation" aria-labelledby="classics-attestation-heading"><h2 id="classics-attestation-heading">Next ranked Classics</h2><p className="meta">The first two available films are required next Classics. The third is optional. Saving records the selected films as watched by the whole club.</p>{!candidates.length && <p className="meta">No eligible ranked Classics. Add the films you watched below.</p>}{candidates.map((movie,index)=><label className="movie-row host-option" key={movie.id}><input type="checkbox" checked={index<2 || optional} disabled={index<2 || busy || !writesEnabled} onChange={event=>setOptional(event.target.checked)} aria-label={`${movie.title} · ${index<2 ? 'required next Classic' : 'optional third Classic'}`} /><span className="position">#{index+1}</span><Poster movie={movie} /><FilmInformation movie={movie}><p className="meta">{index<2 ? 'Required next Classic (locked)' : 'Optional'}</p></FilmInformation></label>)}</section>}{attesting ? <details className="utility-disclosure"><summary>Add another film</summary><FilmPicker movieById={catalogIndex(catalog).movieById} historyMovieIds={catalogIndex(catalog).historyMovieIds} selected={selected.filter(movie=>!recommendations.some(candidate=>candidate.id===movie.id))} onSelected={selectAdditional} onMovie={onMovie} onInspect={onInspect} disabled={busy || !writesEnabled} /></details> : <FilmPicker movieById={catalogIndex(catalog).movieById} historyMovieIds={catalogIndex(catalog).historyMovieIds} selected={selected} onSelected={setSelected} onMovie={onMovie} onInspect={onInspect} disabled={busy || !writesEnabled} />}</div>
-    <div className="stack">{error && <p ref={formError} tabIndex={-1} className="error-message" role="alert">{error}</p>}<Action form="event-form" type="submit" icon={Save} variant="primary" disabled={busy || !writesEnabled}>{busy ? 'Saving…' : initial ? 'Save corrections' : 'Save event'}</Action></div></div>;
+    <div tabIndex={-1} aria-invalid={Boolean(fields.movie_ids)} aria-describedby={fields.movie_ids ? 'error-movie_ids' : undefined} className="stack" ref={element => { if (element) element.setAttribute('name','movie_ids'); }}>
+      {fieldError('movie_ids')}
+      {showRecommendations && <section className="card stack classics-attestation" aria-labelledby="classics-attestation-heading">
+        <h2 id="classics-attestation-heading">Next ranked Classics</h2>
+        <p className="meta">Choose any of these recommendations or find other films below. Saving records the lineup as watched by the whole club.</p>
+        {!recommendations.length && <p className="meta">No eligible ranked Classics. Add the films you watched below.</p>}
+        {recommendations.map((movie,rank)=><label className="movie-row host-option" key={movie.id}>
+          <input type="checkbox" checked={lineup.some(film=>film.id===movie.id)} disabled={busy || selectionPending || !writesEnabled} aria-label={movie.title}
+            onChange={event=>setSelected(event.target.checked ? [...lineup,movie] : lineup.filter(film=>film.id!==movie.id))} />
+          <span className="position">#{rank+1}</span><Poster movie={movie} /><FilmInformation movie={movie} />
+        </label>)}
+      </section>}
+      <FilmPicker movieById={index.movieById} historyMovieIds={index.historyMovieIds} selected={lineup} onSelected={setSelected} onMovie={onMovie} onInspect={onInspect}
+        confirmedSelection={currentClassics ? confirmedMovie ?? null : undefined} onSelectionPending={currentClassics ? setSelectionPending : undefined} disabled={busy || !writesEnabled} />
+    </div>
+    <div className="stack">{error && <p ref={formError} tabIndex={-1} className="error-message" role="alert">{error}</p>}<Action form="event-form" type="submit" icon={Save} variant="primary" disabled={busy || selectionPending || !writesEnabled}>{busy ? 'Saving…' : initial ? 'Save corrections' : 'Save event'}</Action></div></div>;
 }

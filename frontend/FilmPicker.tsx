@@ -7,7 +7,7 @@ import type { FilmCandidate, Movie, MovieDetail, SearchResponse, TmdbPreview } f
 import { api } from './api';
 import { candidatePage, searchCandidates } from '../shared/search';
 import { Action, Empty, FilmInformation, MovieRow, Poster } from './components';
-export function FilmPicker({selected,onSelected,onMovie,disabled = false,onInspect,onCandidateSelected,onSelectionPending,allowDirectSelection = false,showManualAdd = true,builder = false,movies = [],movieById,historyMovieIds}: {historyMovieIds?: ReadonlySet<string>; showManualAdd?: boolean; builder?: boolean; movies?: Movie[]; movieById?: ReadonlyMap<string,Movie>; allowDirectSelection?: boolean; selected: Movie[]; onSelected: (films: Movie[]) => void; onMovie: (movie: Movie) => void; disabled?: boolean; onSelectionPending?: (pending: boolean) => void; onCandidateSelected?: (candidate: FilmCandidate, film: MovieDetail | TmdbPreview) => void; onInspect?: (candidate: FilmCandidate, preview?: TmdbPreview, pending?: Promise<TmdbPreview>) => void}) {
+export function FilmPicker({selected,onSelected,onMovie,disabled = false,onInspect,onCandidateSelected,onSelectionPending,confirmedSelection,allowDirectSelection = false,showManualAdd = true,builder = false,movies = [],movieById,historyMovieIds}: {historyMovieIds?: ReadonlySet<string>; showManualAdd?: boolean; builder?: boolean; movies?: Movie[]; movieById?: ReadonlyMap<string,Movie>; allowDirectSelection?: boolean; selected: Movie[]; onSelected: (films: Movie[]) => void; onMovie: (movie: Movie) => void; disabled?: boolean; onSelectionPending?: (pending: boolean) => void; confirmedSelection?: Movie | null; onCandidateSelected?: (candidate: FilmCandidate, film: MovieDetail | TmdbPreview) => void; onInspect?: (candidate: FilmCandidate, preview?: TmdbPreview, pending?: Promise<TmdbPreview>) => void}) {
   const [query,setQuery] = useState(''), [results,setResults] = useState<SearchResponse | null>(null);
   const [title,setTitle] = useState(''), [year,setYear] = useState(''), [runtime,setRuntime] = useState('');
   const [error,setError] = useState(''), [busy,setBusy] = useState(false), [searching,setSearching] = useState(false);
@@ -22,11 +22,15 @@ export function FilmPicker({selected,onSelected,onMovie,disabled = false,onInspe
     focusAfterSelection.current = Boolean(searchInput.current?.disabled); generation.current++; setQuery(''); setResults(null); setPage(1); setSearching(false); setManualOpen(false);
     searchInput.current?.focus();
   },[]);
-  const previousSelected = useRef(selected);
+  const previousSelected = useRef(selected.length);
+  const previousConfirmation = useRef<Movie | null | undefined>(null);
   useEffect(() => {
-    if (selected.length > previousSelected.current.length) resetSearch();
-    previousSelected.current = selected;
-  },[selected,resetSearch]);
+    // Classics checkboxes also add films. Only an accepted inspection should reset their picker.
+    const accepted = confirmedSelection === undefined ? selected.length > previousSelected.current : confirmedSelection && confirmedSelection !== previousConfirmation.current;
+    if (accepted) resetSearch();
+    previousSelected.current = selected.length;
+    previousConfirmation.current = confirmedSelection;
+  },[selected.length,confirmedSelection,resetSearch]);
   const [previews,setPreviews] = useState<Record<string,TmdbPreview | null>>({});
   const cache = useRef(new Map<string,TmdbPreview | null>());
   const pending = useRef(new Map<string,Promise<TmdbPreview>>());

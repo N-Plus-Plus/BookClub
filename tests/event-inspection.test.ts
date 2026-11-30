@@ -4,11 +4,40 @@ import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { BuilderSet, TmdbPreview } from '../shared/types';
+import { rankMovie } from '../shared/ranking';
 
 import { api } from '../frontend/api';
 import { App } from '../frontend/App';
 
 describe('preserved Event film inspection',() => {
+  it('keeps Classics search and checkbox focus until inspection accepts a canonical film',async () => {
+    const scores=[{provider:'imdb',metric:'rating',raw_value:8,raw_scale:10,normalized_value:80,vote_count:1,fetched_at:'',retrieved_via:'omdb'}];
+    const seen=[{member_id:'member-2',seen:0,updated_at:''}];
+    const recommended={...movies[0],classic:true,scores,seen,ranking:rankMovie(scores,seen,catalog.members,1)};
+    vi.mocked(api.catalog).mockResolvedValue({...catalog,movies:[recommended,...movies.slice(1)]});
+    vi.mocked(api.rotation).mockResolvedValue({id:1,nominal_slot:5,cycle_id:null,version:1,updated_at:''});
+    await act(async () => harness.root.unmount()); harness.root = createRoot(harness.container);
+    await act(async () => harness.root.render(createElement(App))); await flush();
+    await search();
+    const recommendation=harness.container.querySelector<HTMLInputElement>('.classics-attestation input')!;
+    recommendation.focus(); await click(recommendation);
+    expect(document.activeElement).toBe(recommendation);
+    expect(harness.container.querySelectorAll('.search-row')).toHaveLength(6);
+    await click(harness.container.querySelector<HTMLAnchorElement>('.search-row a')!);
+    await click(button("Nope, this isn't it"));
+    expect(harness.container.querySelectorAll('.search-row')).toHaveLength(6);
+    await click(harness.container.querySelector<HTMLAnchorElement>('.search-row a')!);
+    await click(button('Yes, this one!'));
+    const searchInput=harness.container.querySelector<HTMLInputElement>('[aria-label="Search films"]')!;
+    expect(document.activeElement).toBe(searchInput); expect(searchInput.value).toBe('');
+    expect(lineup()).toEqual(['Film 0']);
+    await search(); await click(button('Next'));
+    await click(harness.container.querySelectorAll<HTMLAnchorElement>('.search-row a')[2]);
+    await click(button('Yes, this one!'));
+    expect(api.importMovie).toHaveBeenCalledExactlyOnceWith('42');
+    expect(lineup()).toEqual(['Film 0','Imported film']);
+    expect(recommendation.checked).toBe(true);
+  });
   it('Nope and browser Back preserve the exact editor, query, page, manual fields and selected order',async () => {
     expect(harness.container.textContent).not.toContain('Review event');
     expect(harness.container.textContent).not.toContain('films in viewing order');
