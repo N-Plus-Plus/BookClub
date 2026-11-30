@@ -18,8 +18,8 @@ const tables = (db: DatabaseSync) => db.prepare("SELECT name FROM sqlite_master 
 const columns = (db: DatabaseSync, table: string) => db.prepare(`PRAGMA table_info(${quote(table)})`).all().map(r => String(r.name));
 // Explicit pre-0010 compatibility only; every other source-only column fails closed.
 const retiredSessionColumns = ['title','notes','swap_note'];
-// Additive 0016 caches may be absent from an older authorised source export.
-const optionalEnrichmentTables: readonly string[]=[...providerEvidenceTables,...providerEnrichmentTables,'movie_maintenance_coverage','movie_maintenance_failures','tmdb_collection_rosters','movie_maintenance_fields','maintenance_jobs','maintenance_job_units','maintenance_lease','maintenance_write_guard','maintenance_job_planning','maintenance_job_candidates','ai_predictions','member_preferences','builder_set_order'];
+// Reviewed additive tables may be absent from an older authorised source export.
+const optionalTables: readonly string[]=[...providerEvidenceTables,...providerEnrichmentTables,'movie_maintenance_coverage','movie_maintenance_failures','tmdb_collection_rosters','movie_maintenance_fields','maintenance_jobs','maintenance_job_units','maintenance_lease','maintenance_write_guard','maintenance_job_planning','maintenance_job_candidates','ai_predictions','member_preferences','builder_set_order','builder_set_retirements'];
 // Production maintenance receipts are outside the application migration ledger.
 // Create only these reviewed local schemas; never execute source CREATE SQL.
 export const maintenanceSchemas: Record<string, string> = {
@@ -72,13 +72,13 @@ export function sanitise(table: string, row: Record<string, any>): Record<string
 }
 // Only offline, disposable SQLite files enter here. Current migration triggers are
 // suspended while restoring historical rows, then restored in the same transaction.
-// Replaying publication triggers would advance rotation and delete saved Builders.
+// Replaying publication triggers would advance rotation and retire saved Builders.
 export function copySnapshot(source: DatabaseSync, target: DatabaseSync) {
   snapshotOperation('copySnapshot / source integrity and foreign keys', () => verifyForeignKeys(source));
   const names = tables(source), destination = tables(target);
   const extra = names.filter(name => !destination.includes(name));
   const unknown = extra.filter(name => !Object.hasOwn(maintenanceSchemas,name));
-  const missing = destination.filter(name => !names.includes(name) && !optionalEnrichmentTables.includes(name));
+  const missing = destination.filter(name => !names.includes(name) && !optionalTables.includes(name));
   if (unknown.length || missing.length) throw new SnapshotOperationError(`copySnapshot / schema comparison: Source tables differ from current migrations; unreviewed source tables: ${unknown.length}; missing destination tables: ${missing.join(', ') || 'none'}.`);
   const counts: Record<string, number> = {};
   const triggers = target.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger'").all();

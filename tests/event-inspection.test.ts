@@ -132,6 +132,33 @@ describe('preserved Event film inspection',() => {
     await click(harness.container.querySelectorAll<HTMLAnchorElement>('.search-row a')[1]); await click(button('Yes, this one!')); await flush();
     expect(lineup()).toEqual(['Film 2','Film 0','Film 2','Film 1']);
     await navigate('home'); await navigate('event'); expect(lineup()).toEqual([]);
+    expect(api.saveSession).not.toHaveBeenCalled();
+    await navigate('home'); await click(button('Use Builder Set'));
+    expect(button('Use this set').disabled).toBe(false);
+  });
+  it('saves a prefilled Builder lineup with extra films and refreshes both active-set controls on return',async () => {
+    const set={id:'set',owner_member_id:'member-2',title:'Used set',movie_ids:['saved-2','saved-0']} as BuilderSet;
+    const remaining={...set,id:'remaining',title:'Remaining set',movie_ids:['saved-7']};
+    vi.mocked(api.builders).mockResolvedValue([set,remaining]);
+    await navigate('home'); await click(button('Use Builder Set')); await click(button('Use this set'));
+    await search(); await click(harness.container.querySelectorAll<HTMLAnchorElement>('.search-row a')[1]); await click(button('Yes, this one!'));
+    await click(harness.container.querySelector<HTMLInputElement>('#event-form input[type="checkbox"]')!);
+    vi.mocked(api.saveSession).mockRejectedValueOnce(new Error('Could not save event.'));
+    await click(button('Save event'));
+    expect(window.location.hash).toBe('#/event'); expect(lineup()).toEqual(['Film 2','Film 0','Film 1']);
+    vi.mocked(api.saveSession).mockImplementationOnce(async () => {
+      vi.mocked(api.builders).mockResolvedValue([remaining]);
+      return {session:{id:'saved-event',movies:[movies[2],movies[0],movies[1]],event_date:'2030-01-01',host_member_id:'member-2',kind:'hosted',date_precision:'exact',cycle_id:null,cycle_slot:null,legacy_cycle_label:null}};
+    });
+    await click(button('Save event'));
+    expect(api.saveSession).toHaveBeenLastCalledWith(expect.objectContaining({movie_ids:['saved-2','saved-0','saved-1']}),undefined);
+    expect(window.location.hash).toBe('#/history');
+    await navigate('builder');
+    expect(harness.container.textContent).toContain('Remaining set');
+    expect(harness.container.textContent).not.toContain('Used set');
+    await navigate('home'); await click(button('Use Builder Set'));
+    expect(harness.container.querySelector('dialog')?.textContent).toContain('Remaining set');
+    expect(harness.container.querySelector('dialog')?.textContent).not.toContain('Used set');
   });
   it('existing Event corrections also retain the editor during inspection',async () => {
     vi.mocked(api.catalog).mockResolvedValue({...catalog,sessions:[{id:'historic',event_date:'2000-01-01',kind:'hosted',host_member_id:'former',movies:[movies[2]],cycle_id:null,cycle_slot:null,date_precision:'exact',legacy_cycle_label:null}]});

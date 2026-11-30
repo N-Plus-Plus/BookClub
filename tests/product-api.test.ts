@@ -78,7 +78,7 @@ describe('explicit rotation, Classics and History',()=>{
   it('concurrent completion advances once and preserves the losing Builder',async()=>{
     await call('/sessions/demo-classics','DELETE',undefined,2);
     const a=await builder(),b=await builder(2);const input={revision:0,event_date:'2030-01-01',cycle_id:'demo-cycle-a',cycle_slot:5,complete_turn:true,turn_version:0};
-    const responses=await Promise.all([call(`/builders/${a.id}/publish`,'POST',input),call(`/builders/${b.id}/publish`,'POST',input,2)]);expect(responses.map(r=>r.status).sort()).toEqual([201,409]);expect((await turn()).version).toBe(1);expect(local.sqlite.prepare('SELECT count(*) n FROM builder_sets').get()?.n).toBe(1);
+    const responses=await Promise.all([call(`/builders/${a.id}/publish`,'POST',input),call(`/builders/${b.id}/publish`,'POST',input,2)]);expect(responses.map(r=>r.status).sort()).toEqual([201,409]);expect((await turn()).version).toBe(1);expect(local.sqlite.prepare('SELECT count(*) n FROM builder_sets').get()?.n).toBe(2);expect(local.sqlite.prepare('SELECT count(*) n FROM builder_set_retirements').get()?.n).toBe(1);
   });
   it('rejects new cycles from later slots and invalid anchors; new exact dates preserve anchors',async()=>{
     await call('/sessions/demo-2','DELETE',undefined,2); await call('/sessions/demo-classics','DELETE',undefined,2);

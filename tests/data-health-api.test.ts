@@ -1,5 +1,5 @@
 import { expect,it,vi } from 'vitest';
-import { local,env,call,data,builder } from './helpers/product-api';
+import { local,env,call,data,builder,session } from './helpers/product-api';
 import type { HealthPage } from '../shared/data-health';
 import worker from '../worker/src/index';
 import { disposableD1 } from './d1';
@@ -21,6 +21,9 @@ it('projects Builder-only counts and all prediction participants without leaking
   expect(page.films.find(f=>f.id==='predicted')?.locations[0].label).toBe('Curated AI Prediction · Member 1, Member 4');
   const text=JSON.stringify(page);for(const privateValue of [saved.id,saved.title!,saved.notes!, 'owner_member_id','movie_ids'])expect(text).not.toContain(privateValue);
   expect((await call(`/builders/${saved.id}`,'GET',undefined,2)).status).toBe(404);
+  expect((await session({movie_ids:['private-film']})).status).toBe(201);
+  const after=await data<HealthPage>(await call('/admin/data-health','GET',undefined,2));
+  expect(after.films.find(f=>f.id==='private-film')?.locations.find(location=>location.kind==='builder')?.count).toBe(1);
 });
 it('returns empty search and bounded keyset pages with no duplicates',async()=>{
   for(let n=0;n<85;n++)local.sqlite.prepare('INSERT INTO movies(id,title) VALUES(?,?)').run(`health-${String(n).padStart(3,'0')}`,'Health test');

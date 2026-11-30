@@ -94,16 +94,16 @@ describe('production to local refresh safety',() => {
     expect(() => validateIdentity({uuid:sourceIdentity.database_id,name:'other'})).toThrow();
   });
   it('copies durable state, preserves completed publication metadata and rotation without replaying triggers',() => {
-    const source = database(), target = database();
+    const source = database('0028'), target = database('0028');
     try {
       source.exec("INSERT INTO members(id,display_name,sort_order,role,avatar) VALUES('m','Fixture',1,'admin',3); INSERT INTO member_auth(member_id,authorized_email,google_sub,bound_at,last_login_at) VALUES('m','private@example.com','private-sub','now','now'); INSERT INTO auth_sessions VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','m','now','later'); INSERT INTO provider_cooldowns VALUES('tmdb','later','now'); INSERT INTO movies(id,title) VALUES('film','Fixture'); INSERT INTO cycles(id,ordinal,rough_date) VALUES('cycle',1,'2026-01-01'); INSERT INTO club_rotation(id,nominal_slot,version) VALUES(1,1,0); INSERT INTO builder_sets(id,owner_member_id) VALUES('saved','m'); INSERT INTO builder_movies VALUES('saved','film',1);");
       source.exec("INSERT INTO sessions(id,event_date,cycle_id,cycle_slot,kind,date_precision,host_member_id,completed_turn_version) VALUES('event','2026-01-01','cycle',1,'hosted','exact','m',0); INSERT INTO session_movies VALUES('event','film',1); INSERT INTO classics(movie_id) VALUES('film'); INSERT INTO seen_states(movie_id,member_id,seen) VALUES('film','m',1);");
-      source.exec("INSERT INTO builder_sets(id,owner_member_id) VALUES('published','m'); INSERT INTO sessions(id,event_date,kind,date_precision,host_member_id,builder_id,builder_revision,published_by,planned_at) SELECT 'published-event','2026-01-02','hosted','exact','m',id,revision,owner_member_id,created_at FROM builder_sets WHERE id='published'");
+      source.exec("INSERT INTO builder_sets(id,owner_member_id) VALUES('published','m'); INSERT INTO builder_movies VALUES('published','film',1); INSERT INTO sessions(id,event_date,kind,date_precision,host_member_id,builder_id,builder_revision,published_by,planned_at) SELECT 'published-event','2026-01-02','hosted','exact','m',id,revision,owner_member_id,created_at FROM builder_sets WHERE id='published'; INSERT INTO session_movies VALUES('published-event','film',1)");
       const result = copySnapshot(source,target);
       expect(result.authSessions).toBe(0);
       expect(target.prepare('SELECT * FROM provider_cooldowns').all()).toEqual([]);
       expect(target.prepare('SELECT authorized_email,google_sub,bound_at,last_login_at FROM member_auth').get()).toEqual({authorized_email:'m@bookclub.invalid',google_sub:null,bound_at:null,last_login_at:null});
-      for (const table of ['members','movies','cycles','sessions','session_movies','builder_sets','builder_movies','classics','seen_states','club_rotation']) expect(target.prepare(`SELECT * FROM ${table}`).all()).toEqual(source.prepare(`SELECT * FROM ${table}`).all());
+      for (const table of ['members','movies','cycles','sessions','session_movies','builder_sets','builder_movies','builder_set_retirements','classics','seen_states','club_rotation']) expect(target.prepare(`SELECT * FROM ${table}`).all()).toEqual(source.prepare(`SELECT * FROM ${table}`).all());
       expect(result.rotation).toEqual(source.prepare('SELECT * FROM club_rotation').get());
       expect(target.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger'").get()).toEqual(source.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger'").get());
       expect(target.prepare("SELECT name FROM seed_runs").all()).toEqual([{name:'demo-v1'}]);

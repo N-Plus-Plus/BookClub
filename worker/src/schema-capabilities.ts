@@ -1,9 +1,22 @@
+import { scoreScopeSql } from './score-scope';
+
 /** Request-scoped compatibility checks; never cache across database/schema lifetimes. */
 export class SchemaCapabilities {
   constructor(private db: D1Database) {}
-  private predictionsCapability?: Promise<boolean>;
+  private scoreScopeTables?: Promise<Set<string>>;
+  private supportedScoreScopeTables() {
+    return this.scoreScopeTables ??= this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_predictions','builder_set_retirements')")
+      .all<{name:string}>().then(({results})=>new Set(results.map(row=>row.name)));
+  }
   predictionsSupported() {
-    return this.predictionsCapability ??= this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_predictions'").first().then(Boolean);
+    return this.supportedScoreScopeTables().then(tables=>tables.has('ai_predictions'));
+  }
+  builderRetirementsSupported() {
+    return this.supportedScoreScopeTables().then(tables=>tables.has('builder_set_retirements'));
+  }
+  async scoreScope(id: string) {
+    const tables = await this.supportedScoreScopeTables();
+    return scoreScopeSql(id,tables.has('ai_predictions'),tables.has('builder_set_retirements'));
   }
   private enrichmentCapability?: Promise<boolean>;
   enrichmentSupported() {

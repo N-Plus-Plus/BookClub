@@ -1,6 +1,8 @@
 import type { Member, BuilderInput, BuilderSet, HistoryAudit, Rotation, SessionInput, Viewer, JournalMutationResult, Cycle, RotationSwapInput } from '../../shared/types';
 import { ApiError } from './http';
 import { effectiveMember, swapTargets, isClassicsTurn, canSwapClassics, humanPosition } from '../../shared/rotation';
+import { SchemaCapabilities } from './schema-capabilities';
+import { activeBuilderSql } from './score-scope';
 
 const conflict = (message: string) => new ApiError(409,'STATE_CONFLICT',message);
 const missing = () => new ApiError(404,'NOT_FOUND','Record not found.');
@@ -14,7 +16,8 @@ export function requireAdmin(viewer: Viewer | null): Viewer {
   return actor;
 }
 export class ProductRepository {
-  constructor(private db: D1Database) {}
+  private capabilities: SchemaCapabilities;
+  constructor(private db: D1Database) { this.capabilities = new SchemaCapabilities(db); }
   private async batch(statements: D1PreparedStatement[]) {
     try { await this.db.batch(statements); }
     catch (error) {
@@ -77,9 +80,10 @@ export class ProductRepository {
     return this.rotation();
   }
   async builders(owner: string): Promise<BuilderSet[]> {
+    const active = activeBuilderSql('b.id',await this.capabilities.builderRetirementsSupported());
     const results = await this.db.batch([
-      this.db.prepare('SELECT b.* FROM builder_sets b LEFT JOIN builder_set_order o ON o.builder_id=b.id WHERE b.owner_member_id=? ORDER BY o.position IS NULL,o.position,b.created_at,b.id').bind(owner),
-      this.db.prepare('SELECT bm.* FROM builder_movies bm JOIN builder_sets b ON b.id=bm.builder_id WHERE b.owner_member_id=? ORDER BY bm.position').bind(owner),
+      this.db.prepare(`SELECT b.* FROM builder_sets b LEFT JOIN builder_set_order o ON o.builder_id=b.id WHERE b.owner_member_id=? AND ${active} ORDER BY o.position IS NULL,o.position,b.created_at,b.id`).bind(owner),
+      this.db.prepare(`SELECT bm.* FROM builder_movies bm JOIN builder_sets b ON b.id=bm.builder_id WHERE b.owner_member_id=? AND ${active} ORDER BY bm.position`).bind(owner),
     ]);
     const films = results[1].results as {builder_id: string; movie_id: string}[];
     const byBuilder = new Map<string,string[]>();
@@ -88,10 +92,11 @@ export class ProductRepository {
   }
   async moveBuilder(owner: string, id: string, direction: 'up' | 'down') {
     await this.builder(owner,id);
+    const active = activeBuilderSql('b.id',await this.capabilities.builderRetirementsSupported());
     // One statement ranks and swaps the current neighbours atomically, including concurrent moves.
     await this.db.prepare(`WITH ranked AS MATERIALIZED (
       SELECT b.id,ROW_NUMBER() OVER (ORDER BY o.position IS NULL,o.position,b.created_at,b.id) AS position
-      FROM builder_sets b LEFT JOIN builder_set_order o ON o.builder_id=b.id WHERE b.owner_member_id=?
+      FROM builder_sets b LEFT JOIN builder_set_order o ON o.builder_id=b.id WHERE b.owner_member_id=? AND ${active}
     ), moving AS (SELECT position AS source,position+? AS target FROM ranked WHERE id=?)
     INSERT INTO builder_set_order(builder_id,position)
     SELECT id,CASE WHEN EXISTS(SELECT 1 FROM ranked WHERE position=moving.target)
@@ -101,9 +106,10 @@ export class ProductRepository {
     return this.builders(owner);
   }
   async builder(owner: string, id: string) {
+    const active = activeBuilderSql('b.id',await this.capabilities.builderRetirementsSupported());
     const results = await this.db.batch([
-      this.db.prepare('SELECT * FROM builder_sets WHERE owner_member_id=? AND id=?').bind(owner,id),
-      this.db.prepare('SELECT movie_id FROM builder_movies WHERE builder_id=? AND EXISTS(SELECT 1 FROM builder_sets WHERE id=? AND owner_member_id=?) ORDER BY position').bind(id,id,owner),
+      this.db.prepare(`SELECT b.* FROM builder_sets b WHERE b.owner_member_id=? AND b.id=? AND ${active}`).bind(owner,id),
+      this.db.prepare(`SELECT bm.movie_id FROM builder_movies bm JOIN builder_sets b ON b.id=bm.builder_id WHERE b.id=? AND b.owner_member_id=? AND ${active} ORDER BY bm.position`).bind(id,owner),
     ]);
     const row = results[0].results[0] as Omit<BuilderSet,'movie_ids'> | undefined;
     if (!row) throw missing();
@@ -136,7 +142,8 @@ export class ProductRepository {
   async deleteBuilder(owner: string, id: string, revision: number) {
     const before = await this.builder(owner,id);
     if (before.revision !== revision) throw conflict('This Builder changed. Refresh before deleting.');
-    const removed = await this.db.prepare('DELETE FROM builder_sets WHERE id=? AND owner_member_id=? AND revision=? RETURNING id').bind(id,owner,revision).first();
+    const active = activeBuilderSql('builder_sets.id',await this.capabilities.builderRetirementsSupported());
+    const removed = await this.db.prepare(`DELETE FROM builder_sets WHERE id=? AND owner_member_id=? AND revision=? AND ${active} RETURNING id`).bind(id,owner,revision).first();
     if (!removed) throw conflict('This Builder changed. Refresh before deleting.');
   }
   async saveSession(input: SessionInput, actor: Viewer | null, existingId?: string, builder?: BuilderSet, effects?: JournalMutationResult) {
@@ -218,6 +225,16 @@ export class ProductRepository {
       ON CONFLICT(movie_id,member_id) DO UPDATE SET seen=1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`).bind(movie));
     const oldFilms = before ? (await this.db.prepare('SELECT movie_id,position FROM session_movies WHERE session_id=? ORDER BY position').bind(id).all()).results : null;
     statements.push(this.audit(actor,id,existingId ? 'edit' : 'create',{before: before ? {...before,films: oldFilms} : null,after: {...input,cycle_id: cycleId},planned_at: builder?.created_at ?? before?.planned_at ?? null,turn_before: turn,rotation_unchanged: Boolean(existingId),requires_rotation_review: Boolean(existingId && before?.completed_turn_version != null)}));
+    if (actor && await this.capabilities.builderRetirementsSupported()) {
+      statements.push(this.db.prepare(`INSERT INTO builder_set_retirements(builder_id,session_id)
+        SELECT b.id,? FROM builder_sets b WHERE b.owner_member_id=? AND ${activeBuilderSql('b.id',true)}
+          AND EXISTS(SELECT 1 FROM builder_movies bm WHERE bm.builder_id=b.id)
+          AND NOT EXISTS(
+            SELECT 1 FROM builder_movies bm WHERE bm.builder_id=b.id AND NOT EXISTS(
+              SELECT 1 FROM session_movies sm WHERE sm.session_id=? AND sm.movie_id=bm.movie_id
+            )
+          )`).bind(id,actor.id,id));
+    }
     await this.batch(statements);
     if (effects) {
       if (cycleId) effects.cycle = await this.db.prepare('SELECT * FROM cycles WHERE id=?').bind(cycleId).first<Cycle>() ?? undefined;

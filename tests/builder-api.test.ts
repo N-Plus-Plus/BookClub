@@ -3,11 +3,14 @@ import { describe, expect, it } from 'vitest';
 
 
 import { ProductRepository } from '../worker/src/product-repository';
+import { Repository } from '../worker/src/repository';
+import { disposableD1 } from './d1';
+import { readFileSync } from 'node:fs';
 
 
 import type { BuilderSet, Catalog, HistoryAudit } from '../shared/types';
 
-import { local, call, data, builder, turn, viewer, sessionData } from './helpers/product-api';
+import { local, call, data, builder, turn, viewer, session, sessionData } from './helpers/product-api';
 
 describe('private Builders and publication',()=>{
   it('keeps multiple ordered 4+ film sets private, including from admins',async()=>{
@@ -26,10 +29,13 @@ describe('private Builders and publication',()=>{
   });
   it('publishes atomically with original planning time, order, publisher, independent date and no backfill advancement',async()=>{
     await call('/sessions/demo-2','DELETE',undefined,2);
-    const b=await builder(1,['moon','arrival','alien','bicycle']);const before=await turn();
+    const b=await builder(1,['moon','arrival','alien','bicycle']);const covered=await builder(1,['arrival']);const before=await turn();
     const published=await sessionData(await call(`/builders/${b.id}/publish`,'POST',{revision:b.revision,event_date:'2099-01-02',cycle_id:'demo-cycle-a',cycle_slot:2,complete_turn:false}));
     expect(published).toMatchObject({event_date:'2099-01-02',date_precision:'exact',planned_at:b.created_at,published_by:'member-1',host_member_id:'member-1',cycle_slot:2});expect(published.movies.map(m=>m.id)).toEqual(b.movie_ids);expect(published).not.toHaveProperty('title');expect(published).not.toHaveProperty('notes');expect(published).not.toHaveProperty('swap_note');
     expect((await call(`/builders/${b.id}`)).status).toBe(404);expect(await turn()).toEqual(before);
+    expect(await data(await call('/builders'))).toEqual([]);
+    expect(local.sqlite.prepare('SELECT builder_id,session_id FROM builder_set_retirements ORDER BY builder_id').all()).toEqual([b.id,covered.id].sort().map(builder_id=>({builder_id,session_id:published.id})));
+    expect(local.sqlite.prepare('SELECT movie_id FROM builder_movies WHERE builder_id=? ORDER BY position').all(b.id).map(row=>row.movie_id)).toEqual(b.movie_ids);
     expect((await call(`/builders/${b.id}/publish`,'POST',{revision:0,event_date:'2000-01-01',cycle_id:'demo-cycle-a',cycle_slot:2,complete_turn:false})).status).toBe(404);
     await call(`/sessions/${published.id}`,'PUT',{event_date:'2001-01-01',kind:'hosted',host_member_id:'member-4',movie_ids:['alien']});
     expect((await sessionData(await call(`/sessions/${published.id}`))).planned_at).toBe(b.created_at);
@@ -50,6 +56,99 @@ describe('private Builders and publication',()=>{
   it('guards publication against an edit between preflight and transaction',async()=>{
     const repo=new ProductRepository(local.db),b=await builder();await call(`/builders/${b.id}`,'PUT',{revision:0,movie_ids:['alien']});
     await expect(repo.saveSession({event_date:'2030-01-01',kind:'hosted',host_member_id:'member-1',movie_ids:b.movie_ids},await viewer(),undefined,b)).rejects.toMatchObject({status:409});expect((await repo.builder('member-1',b.id)).movie_ids).toEqual(['alien']);
+  });
+});
+
+describe('Builder retirement on Event saves',()=>{
+  it('retires all fully matched sets by canonical ID, ignoring order, extras and repeated IDs',async()=>{
+    await call('/sessions/demo-classics','DELETE',undefined,2);
+    local.sqlite.exec("INSERT INTO movies(id,title) SELECT 'moon-twin',title FROM movies WHERE id='moon'");
+    const full=await builder(1,['arrival','moon','moon']);
+    const single=await builder(1,['moon']);
+    const partial=await builder(1,['arrival','stalker']);
+    const sameTitle=await builder(1,['moon-twin']);
+    const empty=await builder(1,[]);
+    const other=await builder(2,['moon','arrival']);
+    const lineup=['moon','alien','arrival'];
+    const event=await sessionData(await session({movie_ids:lineup}));
+    expect(event.movies.map(movie=>movie.id)).toEqual(lineup);
+    expect((await data<BuilderSet[]>(await call('/builders'))).map(set=>set.id).sort()).toEqual([partial.id,sameTitle.id,empty.id].sort());
+    expect(await data(await call('/builders','GET',undefined,2))).toEqual([other]);
+    for (const set of [full,single]) {
+      expect(local.sqlite.prepare('SELECT session_id,deleted_at FROM builder_set_retirements WHERE builder_id=?').get(set.id)).toEqual({session_id:event.id,deleted_at:expect.any(String)});
+      expect(local.sqlite.prepare('SELECT title,notes,revision FROM builder_sets WHERE id=?').get(set.id)).toEqual({title:set.title,notes:set.notes,revision:set.revision});
+      expect(local.sqlite.prepare('SELECT movie_id FROM builder_movies WHERE builder_id=? ORDER BY position').all(set.id).map(row=>row.movie_id)).toEqual(set.movie_ids);
+      for (const [path,method,body] of [[`/builders/${set.id}`,'GET',undefined],[`/builders/${set.id}`,'PUT',{movie_ids:[],revision:set.revision}],[`/builders/${set.id}`,'DELETE',{revision:set.revision}],[`/builders/${set.id}/move`,'POST',{direction:'up'}]] as const) {
+        expect((await call(path,method,body)).status).toBe(404);
+      }
+    }
+  });
+
+  it('retires a single-film set saved alone and keeps it retired after History removal',async()=>{
+    const film=await data<{id:string}>(await call('/movies','POST',{title:'Fictional Builder-only film'}));
+    const set=await builder(1,[film.id]);
+    const event=await sessionData(await session({movie_ids:[film.id]}));
+    expect(event.movies.map(movie=>movie.id)).toEqual(set.movie_ids);
+    expect((await call(`/builders/${set.id}`)).status).toBe(404);
+    const repo=new Repository(local.db);
+    expect((await repo.movieDetails([film.id],true))[0].id).toBe(film.id);
+    expect((await call(`/sessions/${event.id}`,'DELETE',undefined,2)).status).toBe(200);
+    expect(await data(await call('/builders'))).toEqual([]);
+    await expect(repo.movieDetails([film.id],true)).rejects.toMatchObject({code:'INVALID_SCOPE'});
+  });
+
+  it('evaluates the editing member’s sets on a successful correction, including an admin editing another host’s event',async()=>{
+    const event=await sessionData(await call('/sessions/demo-2'));
+    expect(event.host_member_id).not.toBe('member-3');
+    const own=await builder(3,['stalker']);
+    const host=await builder(2,['stalker']);
+    const input={event_date:event.event_date,cycle_id:event.cycle_id,cycle_slot:event.cycle_slot,movie_ids:['stalker']};
+    expect((await call(`/sessions/${event.id}`,'PUT',input,1)).status).toBe(403);
+    expect((await call(`/builders/${own.id}`,'GET',undefined,3)).status).toBe(200);
+    const edited=await sessionData(await call(`/sessions/${event.id}`,'PUT',input,3));
+    expect(edited.host_member_id).toBe(event.host_member_id);
+    expect(edited.movies.map(movie=>movie.id)).toEqual(input.movie_ids);
+    expect((await call(`/builders/${own.id}`,'GET',undefined,3)).status).toBe(404);
+    expect(await data(await call(`/builders/${host.id}`,'GET',undefined,2))).toEqual(host);
+  });
+
+  it('leaves a matching set active after rejected validation and rolls back History on retirement failure',async()=>{
+    const set=await builder(1,['stalker']);
+    expect((await session({movie_ids:['stalker','missing-movie']})).status).toBe(422);
+    const counts=local.sqlite.prepare('SELECT (SELECT count(*) FROM sessions) s,(SELECT count(*) FROM history_audit) a,(SELECT count(*) FROM seen_states) v');
+    const before=counts.get();
+    local.sqlite.exec("CREATE TRIGGER reject_retirement AFTER INSERT ON builder_set_retirements BEGIN SELECT RAISE(ABORT,'fictional retirement failure'); END");
+    expect((await session({movie_ids:['stalker']})).status).toBe(500);
+    expect(await data(await call('/builders'))).toEqual([set]);
+    expect(counts.get()).toEqual(before);
+    expect(local.sqlite.prepare('SELECT * FROM builder_set_retirements').all()).toEqual([]);
+  });
+
+  it('rejects publication that started reading the set before another event retired it',async()=>{
+    const set=await builder(1,['stalker']);
+    await sessionData(await session({movie_ids:set.movie_ids}));
+    const repo=new ProductRepository(local.db);
+    const input={event_date:'2030-01-01',kind:'hosted' as const,host_member_id:'member-1',movie_ids:set.movie_ids};
+    await expect(repo.saveSession(input,await viewer(),undefined,set)).rejects.toMatchObject({status:409});
+    expect(local.sqlite.prepare('SELECT id FROM sessions WHERE builder_id=?').all(set.id)).toEqual([]);
+  });
+
+  it('keeps legacy saves usable before migration and installs retirement without a backfill',async()=>{
+    const prior=disposableD1('0027_builder_set_order.sql');
+    try {
+      prior.sqlite.exec(readFileSync('worker/seed.sql','utf8'));
+      const repo=new ProductRepository(prior.db);
+      const actor=await viewer();
+      const set=await repo.saveBuilder(actor.id,{movie_ids:['moon']});
+      const input={event_date:'2030-01-01',movie_ids:['moon']};
+      await repo.saveSession(input,actor);
+      expect(await repo.builders(actor.id)).toEqual([set]);
+      prior.sqlite.exec(readFileSync('worker/migrations/0028_builder_set_retirements.sql','utf8'));
+      expect(prior.sqlite.prepare('SELECT * FROM builder_set_retirements').all()).toEqual([]);
+      const upgraded=new ProductRepository(prior.db);
+      await upgraded.saveSession(input,actor);
+      expect(await upgraded.builders(actor.id)).toEqual([]);
+    } finally { prior.sqlite.close(); }
   });
 });
 
